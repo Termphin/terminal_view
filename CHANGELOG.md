@@ -1,3 +1,7 @@
+## [0.6.5] - 2026-12-16
+
+* A screen that gets shorter keeps the rows the cursor has already been through, even blank ones, and gives up only blank rows below them. A program that repaints its whole frame from the top after a resize, such as Claude Code, counts the empty row at the end of its frame; dropping it lost one line of the frame on every shrink, and the repaint then overwrote the wrong lines.
+
 ## [0.6.4] - 2026-11-28
 
 * Fix typing on Windows desktop: the text input connection now names the view it belongs to (`TextInputConfiguration.viewId`), without which the Windows embedder never attaches the client and no typed text reaches the terminal.
