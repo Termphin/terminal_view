@@ -49,6 +49,19 @@ class Buffer {
 
   int _cursorY = 0;
 
+  /// The lowest row of the screen the cursor has been on since the screen
+  /// was last cleared below it: what a program has drawn reaches this far,
+  /// blank or not. A program that keeps a live frame at the bottom (an Ink
+  /// app, Claude Code) ends it with an empty row it moved through, and
+  /// counts that row as its own when it redraws after a resize.
+  int _reachedY = 0;
+
+  /// Moves the cursor to row [y] and remembers how far down it went.
+  void _setCursorRow(int y) {
+    _cursorY = y;
+    if (y > _reachedY) _reachedY = y;
+  }
+
   BufferLine? _currentLine;
 
   var _currentLineIndex = -1;
@@ -263,6 +276,7 @@ class Buffer {
   void eraseDisplayFromCursor() {
     _restrictCursor();
     eraseLineFromCursor();
+    _reachedY = _cursorY;
 
     for (var i = absoluteCursorY + 1; i < height; i++) {
       final line = lines[i];
@@ -285,6 +299,7 @@ class Buffer {
 
   /// Erases the whole viewport.
   void eraseDisplay() {
+    _reachedY = _cursorY;
     for (var i = 0; i < viewHeight; i++) {
       final line = lines[i + scrollBack];
       line.isWrapped = false;
@@ -412,7 +427,7 @@ class Buffer {
 
   void setCursorY(int cursorY) {
     _pendingJoiner = false;
-    _cursorY = cursorY.clamp(0, viewHeight - 1);
+    _setCursorRow(cursorY.clamp(0, viewHeight - 1));
   }
 
   void moveCursorX(int offset) {
@@ -444,7 +459,7 @@ class Buffer {
 
     _pendingJoiner = false;
     _cursorX = cursorX.clamp(0, viewWidth - 1);
-    _cursorY = cursorY.clamp(0, maxCursorY);
+    _setCursorRow(cursorY.clamp(0, maxCursorY));
   }
 
   void moveCursor(int offsetX, int offsetY) {
@@ -479,7 +494,7 @@ class Buffer {
     // next write lands where the cursor is drawn instead of wrapping.
     _pendingJoiner = false;
     _cursorX = _savedCursorX.clamp(0, viewWidth - 1);
-    _cursorY = _savedCursorY.clamp(0, viewHeight - 1);
+    _setCursorRow(_savedCursorY.clamp(0, viewHeight - 1));
     terminal.cursor.foreground = _savedCursorStyle.foreground;
     terminal.cursor.background = _savedCursorStyle.background;
     terminal.cursor.attrs = _savedCursorStyle.attrs;
@@ -522,6 +537,7 @@ class Buffer {
 
   /// Clears the viewport and scrollback buffer. Then fill with empty lines.
   void clear() {
+    _reachedY = _cursorY;
     lines.clear();
     for (int i = 0; i < viewHeight; i++) {
       lines.push(_newEmptyLine());
@@ -586,13 +602,15 @@ class Buffer {
 
   /// Resizes the screen to [newWidth] by [newHeight].
   ///
-  /// A screen that gets shorter drops only blank lines from its bottom. A
-  /// line with something on it, below a cursor that sits higher up - an
-  /// interactive program's input box with its status line under it - stays,
-  /// and the screen moves down over it instead, pushing its top into the
-  /// scrollback; growing back brings that top out again. Dropping such lines
-  /// lost them for good, and a program redrawing itself after the resize,
-  /// counting on them, then erased the wrong ones.
+  /// A screen that gets shorter drops from its bottom only the rows nothing
+  /// has reached yet ([_reachedY]) - below a prompt at the top after
+  /// `clear`, say. Every other row stays, and the screen moves down over it
+  /// instead, pushing its top into the scrollback; growing back brings that
+  /// top out again. A program that redraws itself after a resize - Claude
+  /// Code repaints the last screenful of what it drew at the top - counts on
+  /// exactly that: a row dropped, even an empty one it ended its frame with,
+  /// left the scrollback a line short, and each redraw then wrote over a
+  /// line that was still wanted.
   void resize(int oldWidth, int oldHeight, int newWidth, int newHeight) {
     // 1. Adjust the height.
     if (newHeight > oldHeight) {
@@ -602,18 +620,24 @@ class Buffer {
           lines.push(_newEmptyLine(newWidth));
         } else {
           _cursorY++;
+          _reachedY++;
         }
       }
     } else {
       for (var i = 0; i < oldHeight - newHeight; i++) {
-        final bottomBlank =
-            lines.length > 0 && lines[lines.length - 1].getTrimmedLength() == 0;
+        final bottomRow = oldHeight - 1 - i;
+        final bottomUnused =
+            bottomRow > _reachedY &&
+            lines.length > 0 &&
+            lines[lines.length - 1].getTrimmedLength() == 0;
         if (_cursorY > newHeight - 1) {
           _cursorY--;
-        } else if (bottomBlank || _cursorY == 0) {
+          _reachedY--;
+        } else if (bottomUnused || _cursorY == 0) {
           lines.pop();
         } else {
           _cursorY--;
+          _reachedY--;
         }
       }
     }
@@ -621,6 +645,7 @@ class Buffer {
     // Ensure cursor is within the screen.
     _cursorX = _cursorX.clamp(0, newWidth - 1);
     _cursorY = _cursorY.clamp(0, newHeight - 1);
+    _reachedY = _reachedY.clamp(_cursorY, newHeight - 1);
 
     // 2. Adjust the width.
     if (newWidth != oldWidth) {
@@ -647,6 +672,7 @@ class Buffer {
           final scrollBack = max(lines.length - newHeight, 0);
           _cursorX = anchor.x.clamp(0, newWidth - 1);
           _cursorY = (anchor.y - scrollBack).clamp(0, newHeight - 1);
+          _reachedY = max(_reachedY, _cursorY);
         }
 
         anchor.dispose();
