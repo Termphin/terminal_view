@@ -50,6 +50,7 @@ class TerminalView extends StatefulWidget {
     this.resizeSettleDelay = Duration.zero,
     this.glyphAtlas = false,
     this.deleteDetection = false,
+    this.naturalText = false,
     this.shortcuts,
     this.onKeyEvent,
     this.readOnly = false,
@@ -151,6 +152,16 @@ class TerminalView extends StatefulWidget {
   /// emit hardware delete event. Prefered on mobile platforms. [false] by
   /// default.
   final bool deleteDetection;
+
+  /// Whether the on-screen keyboard works as in any text field, with its
+  /// suggestions, corrections, swipes and learning - for a program that
+  /// takes prose, such as an AI agent. What it corrects in words already
+  /// sent reaches the program as the keys that make the same change. False
+  /// by default: a shell takes commands, which no dictionary knows.
+  ///
+  /// It can change while the keyboard is up. Whoever writes to the program
+  /// past this view calls [TerminalViewState.forgetTypedText].
+  final bool naturalText;
 
   /// Shortcuts for this terminal. This has higher priority than input handler
   /// of the terminal If not provided, [defaultTerminalShortcuts] will be used.
@@ -333,10 +344,19 @@ class TerminalViewState extends State<TerminalView> {
         inputType: widget.keyboardType,
         keyboardAppearance: widget.keyboardAppearance,
         deleteDetection: widget.deleteDetection,
+        naturalText: widget.naturalText,
         onInsert: _onInsert,
         onDelete: () {
           _scrollToBottom();
           widget.terminal.keyInput(TerminalKey.backspace);
+        },
+        onMoveCaret: (steps) {
+          final key = steps < 0
+              ? TerminalKey.arrowLeft
+              : TerminalKey.arrowRight;
+          for (var i = 0; i < steps.abs(); i++) {
+            widget.terminal.keyInput(key);
+          }
         },
         onComposing: _onComposing,
         onAction: (action) {
@@ -411,6 +431,16 @@ class TerminalViewState extends State<TerminalView> {
   void closeKeyboard() {
     _customTextEditKey.currentState?.closeKeyboard();
   }
+
+  /// Whether what is being sent to the program right now was typed on the
+  /// on-screen keyboard, with [TerminalView.naturalText].
+  bool get isSendingTypedText =>
+      _customTextEditKey.currentState?.isTyping ?? false;
+
+  /// Tells the on-screen keyboard that the line is no longer what it typed,
+  /// so it corrects nothing in it. Does nothing without
+  /// [TerminalView.naturalText].
+  void forgetTypedText() => _customTextEditKey.currentState?.forgetText();
 
   Rect get cursorRect {
     return renderTerminal.cursorOffset & renderTerminal.cellSize;

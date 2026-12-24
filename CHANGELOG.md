@@ -1,3 +1,8 @@
+## [0.7.0] - unreleased
+
+* Add `TerminalView.naturalText`: the on-screen keyboard works as in any text field - suggestions, corrections, swipes, learning - for a program that takes prose, such as an AI agent. Letters are sent as they are typed, and a word the keyboard then replaces is erased with backspaces and typed again from the first character that differs. It can change while the keyboard is up. False by default.
+* Add `TerminalViewState.forgetTypedText` and `isSendingTypedText`, for apps that also write to the program past the view.
+
 ## [0.6.5] - 2026-12-16
 
 * A screen that gets shorter keeps the rows the cursor has already been through, even blank ones, and gives up only blank rows below them. A program that repaints its whole frame from the top after a resize, such as Claude Code, counts the empty row at the end of its frame; dropping it lost one line of the frame on every shrink, and the repaint then overwrote the wrong lines.
