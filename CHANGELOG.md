@@ -1,4 +1,4 @@
-## [0.7.0] - unreleased
+## [0.7.0] - 2026-12-24
 
 * Add `TerminalView.naturalText`: the on-screen keyboard works as in any text field - suggestions, corrections, swipes, learning - for a program that takes prose, such as an AI agent. Letters are sent as they are typed, and a word the keyboard then replaces is erased with backspaces and typed again from the first character that differs. It can change while the keyboard is up. False by default.
 * Add `TerminalViewState.forgetTypedText` and `isSendingTypedText`, for apps that also write to the program past the view.
