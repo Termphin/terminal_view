@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ class CustomTextEdit extends StatefulWidget {
     required this.child,
     required this.onInsert,
     required this.onDelete,
+    this.onMoveCaret,
     required this.onComposing,
     required this.onAction,
     required this.onKeyEvent,
@@ -19,6 +22,7 @@ class CustomTextEdit extends StatefulWidget {
     this.inputAction = TextInputAction.newline,
     this.keyboardAppearance = Brightness.light,
     this.deleteDetection = false,
+    this.naturalText = false,
   });
 
   final Widget child;
@@ -26,6 +30,10 @@ class CustomTextEdit extends StatefulWidget {
   final void Function(String) onInsert;
 
   final void Function() onDelete;
+
+  /// The keyboard moved the cursor in the text it holds by this many
+  /// characters, to the left when negative. Only with [naturalText].
+  final void Function(int)? onMoveCaret;
 
   final void Function(String?) onComposing;
 
@@ -46,6 +54,12 @@ class CustomTextEdit extends StatefulWidget {
   final Brightness keyboardAppearance;
 
   final bool deleteDetection;
+
+  /// Whether the keyboard writes prose: it suggests, corrects, takes swipes
+  /// and learns, as in any text field. What it changes in the words already
+  /// sent is sent as the keys that make the same change; see
+  /// [CustomTextEditState._mirrorText].
+  final bool naturalText;
 
   @override
   CustomTextEditState createState() => CustomTextEditState();
@@ -74,6 +88,9 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     } else {
       if (oldWidget.readOnly && widget.focusNode.hasFocus) {
         _openInputConnection();
+      } else if (oldWidget.naturalText != widget.naturalText &&
+          hasInputConnection) {
+        _attach();
       }
     }
   }
@@ -82,6 +99,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   void dispose() {
     widget.focusNode.removeListener(_onFocusChange);
     _closeInputConnectionIfNeeded();
+    _clearLate();
     super.dispose();
   }
 
@@ -135,6 +153,13 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent event) {
+    if (widget.naturalText) {
+      final result = widget.onKeyEvent(focusNode, event);
+      if (result == KeyEventResult.handled && event is! KeyUpEvent) {
+        forgetText();
+      }
+      return result;
+    }
     if (_currentEditingState.composing.isCollapsed) {
       return widget.onKeyEvent(focusNode, event);
     }
@@ -160,22 +185,38 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     if (hasInputConnection) {
       _connection!.show();
     } else {
-      final config = TextInputConfiguration(
-        viewId: View.of(context).viewId,
-        inputType: widget.inputType,
-        inputAction: widget.inputAction,
-        keyboardAppearance: widget.keyboardAppearance,
-        autocorrect: false,
-        enableSuggestions: false,
-        enableIMEPersonalizedLearning: false,
-      );
-
-      _connection = TextInput.attach(this, config);
-
-      _connection!.show();
-
-      _connection!.setEditingState(_initEditingState);
+      _attach();
     }
+  }
+
+  /// Opens a connection in the current mode. In place of one that is already
+  /// open it leaves the keyboard on screen, where closing that one first
+  /// would drop it and bring it back.
+  void _attach() {
+    final natural = widget.naturalText;
+    final config = TextInputConfiguration(
+      viewId: View.of(context).viewId,
+      inputType: widget.inputType,
+      inputAction: widget.inputAction,
+      keyboardAppearance: widget.keyboardAppearance,
+      autocorrect: natural,
+      enableSuggestions: natural,
+      enableIMEPersonalizedLearning: natural,
+      smartDashesType: natural ? SmartDashesType.disabled : null,
+      smartQuotesType: natural ? SmartQuotesType.disabled : null,
+    );
+    _sentText = null;
+    _clearLate();
+    if (!_currentEditingState.composing.isCollapsed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onComposing(null);
+      });
+    }
+    _currentEditingState = _initEditingState;
+    _caret = _initEditingState.text.length;
+    _connection = TextInput.attach(this, config)
+      ..show()
+      ..setEditingState(_initEditingState);
   }
 
   void _closeInputConnectionIfNeeded() {
@@ -210,6 +251,10 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void updateEditingValue(TextEditingValue value) {
+    if (widget.naturalText) {
+      _mirrorText(value);
+      return;
+    }
     _currentEditingState = value;
 
     // Get input after composing is done
@@ -267,9 +312,181 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   /// with a stray space.
   String? _sentText;
 
+  /// Whether the terminal is being sent what the keyboard typed, rather than
+  /// something from elsewhere - a toolbar key, a paste.
+  bool get isTyping => _typing;
+  bool _typing = false;
+
+  /// Where the terminal's cursor is in the text the keyboard holds.
+  int _caret = 0;
+
+  /// The text dropped by [forgetText], for as long as an update made before
+  /// the platform heard of it may still arrive.
+  TextEditingValue? _late;
+  Timer? _lateTimer;
+  bool _forgetAfterTyping = false;
+
+  void _clearLate() {
+    _lateTimer?.cancel();
+    _late = null;
+  }
+
+  /// Starts the keyboard on an empty text, in [CustomTextEdit.naturalText].
+  ///
+  /// For when something else changed the line - an arrow, a paste, Enter:
+  /// what the keyboard holds is no longer what stands before the cursor, and
+  /// a correction to it would erase the wrong characters.
+  void forgetText() {
+    if (!widget.naturalText) return;
+    if (_typing) {
+      _forgetAfterTyping = true;
+      return;
+    }
+    if (_currentEditingState == _initEditingState) return;
+    _dropText(_currentEditingState);
+  }
+
+  void _dropText(TextEditingValue dropped) {
+    _clearLate();
+    if (dropped.text.length > _initEditingState.text.length) {
+      _late = dropped;
+      _lateTimer = Timer(const Duration(milliseconds: 250), _clearLate);
+    }
+    _currentEditingState = _initEditingState;
+    _caret = _initEditingState.text.length;
+    if (hasInputConnection) _connection!.setEditingState(_initEditingState);
+  }
+
+  /// Makes the line in the terminal read what the keyboard's text now reads.
+  ///
+  /// Letters are sent as they are typed, while the keyboard still composes
+  /// the word, and its text is left alone rather than reset, or it would
+  /// have nothing to correct. A word it then replaces is erased and typed
+  /// again from the first character that differs, and a cursor it moves is
+  /// moved with the arrows.
+  void _mirrorText(TextEditingValue value) {
+    final late = _late;
+    if (late != null && _isLate(value, late)) {
+      _type(() => _edit(late, late.text.length, value));
+      _dropText(value);
+      return;
+    }
+    final before = _currentEditingState;
+    _currentEditingState = value;
+    _type(() => _caret = _edit(before, _caret, value));
+    if (!value.text.startsWith(_initEditingState.text)) forgetText();
+  }
+
+  /// Whether [value] changes the [dropped] text rather than the empty one
+  /// that replaced it: more typed after it, its last character erased, or
+  /// the same text no longer composed.
+  bool _isLate(TextEditingValue value, TextEditingValue dropped) {
+    final text = value.text;
+    if (text == dropped.text) {
+      return !dropped.composing.isCollapsed && value.composing.isCollapsed;
+    }
+    if (text.startsWith(dropped.text)) return true;
+    return text.length > _initEditingState.text.length + 1 &&
+        text == dropped.text.characters.skipLast(1).string;
+  }
+
+  void _type(void Function() send) {
+    _typing = true;
+    try {
+      send();
+    } finally {
+      _typing = false;
+    }
+    if (_forgetAfterTyping) {
+      _forgetAfterTyping = false;
+      forgetText();
+    }
+  }
+
+  /// Sends the keys that turn [before], with the cursor at [caret], into
+  /// [after]. Returns where they leave the cursor.
+  ///
+  /// The change is taken to end at the new cursor, where typing always
+  /// leaves it, so a letter doubled in the middle of a word goes in where it
+  /// was typed. A change at the end needs no arrows at all. Characters are
+  /// counted as they are seen: one backspace takes a whole emoji.
+  int _edit(TextEditingValue before, int caret, TextEditingValue after) {
+    final start = _initEditingState.text.length;
+    final selection = after.selection;
+    if (before.text == after.text) {
+      if (!selection.isValid || !selection.isCollapsed) return caret;
+      return _moveCaret(after.text, caret, selection.baseOffset);
+    }
+    final target = selection.isValid && selection.isCollapsed
+        ? selection.baseOffset
+        : after.text.length;
+    final old = before.text.characters.toList();
+    final now = after.text.characters.toList();
+    final kept = after.text.substring(target).characters.length;
+    var tail = 0;
+    while (tail < kept &&
+        tail < old.length &&
+        old[old.length - 1 - tail] == now[now.length - 1 - tail]) {
+      tail++;
+    }
+    var head = 0;
+    while (head < old.length - tail &&
+        head < now.length - tail &&
+        old[head] == now[head]) {
+      head++;
+    }
+    final end = old.take(old.length - tail).join().length;
+    final erased = old.length - tail - head;
+    final guard = head < start ? start - head : 0;
+    _moveCaret(before.text, caret, end);
+    final real = erased - guard;
+    final deletes = real > 0 ? real : (erased > 0 ? 1 : 0);
+    for (var i = 0; i < deletes; i++) {
+      widget.onDelete();
+    }
+    final typed = now.sublist(head, now.length - tail).join();
+    _insert(typed);
+    final reached = now.take(now.length - tail).join().length;
+    return _moveCaret(after.text, reached, target);
+  }
+
+  /// Text with the return key at its end is that key pressed after the text:
+  /// iOS types it into the field, in one update with a correction.
+  void _insert(String text) {
+    if (text.isEmpty) return;
+    if (text.indexOf('\n') != text.length - 1) {
+      widget.onInsert(text);
+      return;
+    }
+    final line = text.substring(0, text.length - 1);
+    if (line.isNotEmpty) widget.onInsert(line);
+    widget.onInsert('\n');
+    _forgetAfterTyping = true;
+  }
+
+  /// Moves the terminal's cursor over [text], never into the characters
+  /// that only detect a delete.
+  int _moveCaret(String text, int from, int to) {
+    final start = _initEditingState.text.length;
+    int inside(int offset) => offset < start
+        ? (start < text.length ? start : text.length)
+        : (offset > text.length ? text.length : offset);
+    final a = inside(from);
+    final b = inside(to);
+    if (a == b) return b;
+    final steps = text.substring(a < b ? a : b, a < b ? b : a).characters;
+    widget.onMoveCaret?.call(a < b ? steps.length : -steps.length);
+    return b;
+  }
+
   @override
   void performAction(TextInputAction action) {
-    widget.onAction(action);
+    if (!widget.naturalText) {
+      widget.onAction(action);
+      return;
+    }
+    _type(() => widget.onAction(action));
+    forgetText();
   }
 
   @override
