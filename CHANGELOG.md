@@ -1,4 +1,4 @@
-## Unreleased
+## [0.7.1] - 2026-12-30
 
 * A view scrolled into the history stays at the text it shows when the font size, the line height or the width changes. It kept the offset in pixels, which is other text by then.
 * Keys that arrive ahead of the letters typed before them - Enter, Tab, the arrows - wait for those letters. On a desktop the letters come through the input method and the keys do not, so a fast typist's Enter could run a command short of its last letters.
