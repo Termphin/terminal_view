@@ -1,3 +1,9 @@
+## Unreleased
+
+* A view scrolled into the history stays at the text it shows when the font size, the line height or the width changes. It kept the offset in pixels, which is other text by then.
+* Keys that arrive ahead of the letters typed before them - Enter, Tab, the arrows - wait for those letters. On a desktop the letters come through the input method and the keys do not, so a fast typist's Enter could run a command short of its last letters.
+* A paste sends its line breaks as the return key does, a carriage return. PowerShell ran the pasted lines from the last to the first. Escape characters are dropped from a bracketed paste, where one could close the bracket early.
+
 ## [0.7.0] - 2026-12-24
 
 * Add `TerminalView.naturalText`: the on-screen keyboard works as in any text field - suggestions, corrections, swipes, learning - for a program that takes prose, such as an AI agent. Letters are sent as they are typed, and a word the keyboard then replaces is erased with backspaces and typed again from the first character that differs. It can change while the keyboard is up. False by default.

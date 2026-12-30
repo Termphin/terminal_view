@@ -5,17 +5,18 @@ import 'dart:ui';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:terminal_view/src/core/buffer/cell_flags.dart';
-import 'package:terminal_view/src/core/cell.dart';
-import 'package:terminal_view/src/core/overlay.dart';
 import 'package:terminal_view/src/core/buffer/cell_offset.dart';
+import 'package:terminal_view/src/core/buffer/line.dart';
 import 'package:terminal_view/src/core/buffer/range.dart';
 import 'package:terminal_view/src/core/buffer/range_line.dart';
 import 'package:terminal_view/src/core/buffer/segment.dart';
+import 'package:terminal_view/src/core/cell.dart';
+import 'package:terminal_view/src/core/cursor_type.dart';
 import 'package:terminal_view/src/core/mouse/button.dart';
 import 'package:terminal_view/src/core/mouse/button_state.dart';
+import 'package:terminal_view/src/core/overlay.dart';
 import 'package:terminal_view/src/terminal.dart';
 import 'package:terminal_view/src/ui/controller.dart';
-import 'package:terminal_view/src/core/cursor_type.dart';
 import 'package:terminal_view/src/ui/painter.dart';
 import 'package:terminal_view/src/ui/selection_mode.dart';
 import 'package:terminal_view/src/ui/terminal_size.dart';
@@ -373,7 +374,12 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   void performLayout() {
     size = constraints.biggest;
 
+    final reading = _readingPlace();
+
     _updateViewportSize();
+
+    if (reading != null) _returnTo(reading);
+    _laidOutLineHeight = _painter.cellSize.height;
 
     _updateScrollOffset();
 
@@ -531,6 +537,37 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _lastEditableRect = rect;
     _lastCaretRect = caretRect;
     callback(rect, caretRect);
+  }
+
+  double? _laidOutLineHeight;
+
+  /// The text at the top of a view scrolled into the history, held by an
+  /// anchor as a resize wraps the lines anew, and how far into its row the
+  /// view starts. Null for a view that follows the output, and for one
+  /// pulled past the top, which springs back by itself.
+  ({CellAnchor anchor, double into})? _readingPlace() {
+    final lineHeight = _laidOutLineHeight;
+    if (_stickToBottom || lineHeight == null || _scrollOffset < 0) return null;
+    final lines = _terminal.buffer.lines.length;
+    if (lines == 0) return null;
+    final rows = _scrollOffset / lineHeight;
+    final top = rows.floor().clamp(0, lines - 1);
+    return (
+      anchor: _terminal.buffer.createAnchor(0, top),
+      into: (rows - top).clamp(0.0, 1.0),
+    );
+  }
+
+  /// Scrolls so that [place] is at the top again. The offset counts pixels,
+  /// so a new font size or width puts other text there.
+  void _returnTo(({CellAnchor anchor, double into}) place) {
+    final (:anchor, :into) = place;
+    if (anchor.attached) {
+      final offset = (anchor.y + into) * _painter.cellSize.height;
+      final correction = offset - _scrollOffset;
+      if (correction.abs() > 0.01) _offset.correctBy(correction);
+    }
+    anchor.dispose();
   }
 
   /// Update the viewport size in cells based on the current widget size in
