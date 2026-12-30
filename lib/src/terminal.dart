@@ -397,13 +397,21 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   /// sequences to indicate that it is a paste operation. Prefer this method
   /// over [textInput] when pasting text.
   ///
+  /// Line breaks are sent as what the return key sends, a carriage return, as
+  /// other terminals do. PowerShell takes a line feed for Ctrl+Enter, which
+  /// opens a line above, and ran a paste from its last line to its first.
+  /// Escape characters are left out of a bracketed paste, where one could
+  /// close the bracket early and have the rest typed.
+  ///
   /// See also:
   /// - [textInput]
   void paste(String text) {
+    final typed = text.replaceAll(RegExp(r'\r?\n'), '\r');
     if (_bracketedPasteMode) {
-      onOutput?.call(_emitter.bracketedPaste(text));
+      final inside = typed.replaceAll(RegExp('[\x1b\x9b]'), '');
+      onOutput?.call(_emitter.bracketedPaste(inside));
     } else {
-      textInput(text);
+      textInput(typed);
     }
   }
 

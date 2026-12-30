@@ -182,6 +182,21 @@ void main() {
       expect(lastData, isNull);
     });
   });
+
+  group('Terminal.paste', () {
+    test('sends a line break as the return key does', () {
+      final output = <String>[];
+      Terminal(onOutput: output.add).paste('one\ntwo\r\nthree');
+      expect(output.join(), 'one\rtwo\rthree');
+    });
+
+    test('keeps a bracketed paste closed until its end', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add)..write('\x1b[?2004h');
+      terminal.paste('one\ntwo\x1b[201~rm');
+      expect(output.join(), '\x1b[200~one\rtwo[201~rm\x1b[201~');
+    });
+  });
 }
 
 class _TestInputHandler implements TerminalInputHandler {

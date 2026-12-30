@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'key_order.dart';
+
 class CustomTextEdit extends StatefulWidget {
   CustomTextEdit({
     super.key,
@@ -68,6 +70,11 @@ class CustomTextEdit extends StatefulWidget {
 class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   TextInputConnection? _connection;
 
+  late final _order = KeyOrder(
+    onText: (text) => widget.onInsert(text),
+    onKey: (event) => widget.onKeyEvent(widget.focusNode, event),
+  );
+
   @override
   void initState() {
     widget.focusNode.addListener(_onFocusChange);
@@ -100,6 +107,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     widget.focusNode.removeListener(_onFocusChange);
     _closeInputConnectionIfNeeded();
     _clearLate();
+    _order.clear();
     super.dispose();
   }
 
@@ -161,7 +169,12 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       return result;
     }
     if (_currentEditingState.composing.isCollapsed) {
-      return widget.onKeyEvent(focusNode, event);
+      if (_order.hold(event)) return KeyEventResult.handled;
+      final result = widget.onKeyEvent(focusNode, event);
+      if (result == KeyEventResult.ignored && hasInputConnection) {
+        _order.expectTextOf(event);
+      }
+      return result;
     }
 
     return KeyEventResult.skipRemainingHandlers;
@@ -224,6 +237,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       _connection!.close();
       _connection = null;
     }
+    _order.clear();
     _sentText = null;
   }
 
@@ -262,6 +276,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       final text = _currentEditingState.text;
       final composingText = _currentEditingState.composing.textInside(text);
       widget.onComposing(composingText);
+      _order.release();
       return;
     }
 
@@ -276,13 +291,13 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
     final sent = _sentText;
     if (sent != null && text.length > sent.length && text.startsWith(sent)) {
-      widget.onInsert(text.substring(sent.length));
+      _order.text(text.substring(sent.length));
     } else if (text.length < initText.length) {
       widget.onDelete();
     } else {
       final textDelta = text.substring(initText.length);
       if (textDelta.isNotEmpty) {
-        widget.onInsert(textDelta);
+        _order.text(textDelta);
       }
     }
 
